@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Super Admin - Career Dekho Private Limited</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .card { background: #1e293b; padding: 16px; border-radius: 10px; margin-bottom: 16px; }
+    input, select, button { padding: 8px 12px; border-radius: 6px; border: none; margin: 4px 6px 4px 0; }
+    button { background: #10b981; color: #052e16; font-weight: bold; cursor: pointer; }
+    footer { text-align: center; margin-top: 24px; color: #94a3b8; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h2>🛡️ Super Admin Control Panel - Career Dekho Private Limited</h2>
+  <div class="card">
+    <input id="sec" type="password" placeholder="Enter SUPER_ADMIN_SECRET" />
+    <button onclick="loadAdmin()">Login & Load Stores</button>
+    <select id="aiSel" onchange="switchAI()">
+      <option value="gemini">AI Engine: Google Gemini Vision</option>
+      <option value="openai">AI Engine: OpenAI GPT-4o</option>
+    </select>
+  </div>
+  <div class="card">
+    <h3>➕ Onboard New Paying Pharmacy (Direct UPI / Bank Payment)</h3>
+    <input id="nsName" placeholder="Pharmacy Name" />
+    <input id="nsEmail" placeholder="Owner Email (License Key isi par jayegi)" />
+    <input id="nsPhone" placeholder="Owner Phone" />
+    <input id="nsSeats" type="number" value="1" min="1" style="width:90px;" placeholder="Seats" />
+    <button onclick="createPaidStore()">Create Store & Email License Keys</button>
+  </div>
+  <div id="content"></div>
+  <footer>&copy; 2026 Career Dekho Private Limited | Powered by Career Dekho Private Limited</footer>
+  <script>
+    async function loadAdmin() {
+      const secret = document.getElementById('sec').value;
+      const r = await fetch('/api/admin/overview', { headers: { 'x-admin-secret': secret } });
+      if (!r.ok) return alert('Invalid Admin Secret');
+      const d = await r.json();
+      document.getElementById('aiSel').value = d.activeAiProvider;
+      document.getElementById('content').innerHTML = `
+        <div class="card">
+          <h3>Registered Pharmacy Stores (${d.stores.length})</h3>
+          ${d.stores.map(s => `<div style="padding:6px 0;border-bottom:1px solid #334155;">
+            ID #${s.id} | <b>${s.store_name || 'Setup Pending'}</b> (${s.store_code}) | ${s.email}
+            <button onclick="addSeat(${s.id})">+ Add Extra Seat</button>
+          </div>`).join('')}
+        </div>
+        <div class="card">
+          <h3>Terminal Licenses & Hardware Locks</h3>
+          ${d.licenses.map(l => `<div style="padding:6px 0;border-bottom:1px solid #334155;">
+            Key: <b>${l.license_key}</b> | Store #${l.tenant_id} | Role: ${l.role} |
+            Locked HW: ${l.hardware_fingerprint ? '🔒 ' + l.hardware_fingerprint.slice(0,14) + '...' : '🔓 Unbound'}
+            <button style="background:#f59e0b;" onclick="resetHw(${l.id})">Reset Hardware Lock</button>
+          </div>`).join('')}
+        </div>`;
+    }
+    async function createPaidStore() {
+      const r = await fetch('/api/admin/create-store', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-secret': document.getElementById('sec').value },
+        body: JSON.stringify({
+          storeName: document.getElementById('nsName').value,
+          email: document.getElementById('nsEmail').value,
+          phone: document.getElementById('nsPhone').value,
+          seats: document.getElementById('nsSeats').value
+        })
+      });
+      const d = await r.json();
+      if (!r.ok) return alert(d.error);
+      alert(`Store Created!\nCode: ${d.storeCode}\nKeys: ${d.generatedKeys.map(k => k.key).join(', ')}`);
+      loadAdmin();
+    }
+    async function resetHw(licenseId) {
+      await fetch('/api/admin/reset-hardware', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-secret': document.getElementById('sec').value },
+        body: JSON.stringify({ licenseId })
+      });
+      loadAdmin();
+    }
+    async function addSeat(tenantId) {
+      const r = await fetch('/api/admin/add-seat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-secret': document.getElementById('sec').value },
+        body: JSON.stringify({ tenantId, role: 'BILLING_ONLY' })
+      });
+      const d = await r.json();
+      alert('New Seat License Key Generated: ' + d.licenseKey);
+      loadAdmin();
+    }
+    async function switchAI() {
+      await fetch('/api/admin/switch-ai', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-secret': document.getElementById('sec').value },
+        body: JSON.stringify({ provider: document.getElementById('aiSel').value })
+      });
+      alert('AI Engine Switched!');
+    }
+  </script>
+</body>
+</html>

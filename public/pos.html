@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Pharmacy POS - Career Dekho Private Limited</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
+    body { margin: 0; background: #f1f5f9; color: #0f172a; min-height: 100vh; display: flex; flex-direction: column; }
+    header { background: #0f4c5c; color: #fff; padding: 10px 18px; display: flex; justify-content: space-between; align-items: center; }
+    nav { background: #1e293b; padding: 8px 18px; display: flex; gap: 8px; flex-wrap: wrap; }
+    nav button { background: #334155; color: #fff; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; }
+    nav button.active { background: #0f766e; }
+    main { flex: 1; padding: 16px; }
+    .card { background: #fff; padding: 16px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 14px; }
+    .split { display: grid; grid-template-columns: 1fr 1.4fr; gap: 16px; }
+    input, select { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; margin: 4px 0; width: 100%; }
+    .btn { background: #0f766e; color: #fff; border: none; padding: 9px 15px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .btn:disabled { background: #94a3b8; cursor: not-allowed; }
+    .tab { display: none; }
+    .tab.active { display: block; }
+    footer { background: #0f172a; color: #cbd5e1; text-align: center; padding: 10px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="activationBox" style="max-width:440px;margin:60px auto;" class="card">
+    <h2 style="margin-top:0;color:#0f4c5c;">🔐 Device License Activation</h2>
+    <p style="font-size:13px;color:#475569;">Demo Key: <strong>CD-KEY-DEMO-2026</strong></p>
+    <input id="licenseInput" placeholder="Enter Paid License Key" value="CD-KEY-DEMO-2026" />
+    <button class="btn" style="width:100%;margin-top:8px;" onclick="activateDevice()">Activate & Lock This Device</button>
+    <div id="actErr" style="color:#dc2626;font-size:13px;margin-top:8px;"></div>
+  </div>
+  <div id="wizardBox" style="max-width:540px;margin:30px auto;display:none;" class="card">
+    <h2 style="margin-top:0;color:#0f4c5c;">🏥 Mandatory Store Setup Wizard</h2>
+    <input id="wName" placeholder="Pharmacy Name" />
+    <input id="wLogo" placeholder="Logo Image URL (Optional)" />
+    <input id="wAddr" placeholder="Complete Store Address" />
+    <input id="wCity" placeholder="City / State / PIN" />
+    <input id="wPhone" placeholder="Mobile Number" />
+    <input id="wEmail" placeholder="Store Email" />
+    <input id="wGst" placeholder="GSTIN" />
+    <input id="wDl" placeholder="Drug License Nos (Form 20/21, 20B/21B)" />
+    <hr style="margin:12px 0;" />
+    <strong>Shop Payment QR & Bank Details (Optional)</strong>
+    <input id="wUpi" placeholder="Shop UPI ID (e.g. pharmacy@okaxis)" />
+    <label style="font-size:12px;font-weight:600;display:block;margin-top:4px;">Upload Shop UPI QR Code Image:</label>
+    <input id="wQrFile" type="file" accept="image/*" onchange="readQrFile(this, 'wQrData')" />
+    <input id="wQrData" type="hidden" />
+    <input id="wBank" placeholder="Bank Name (e.g. SBI / HDFC)" />
+    <input id="wAcc" placeholder="Bank Account Number" />
+    <input id="wIfsc" placeholder="IFSC Code" />
+    <button class="btn" style="width:100%;margin-top:8px;" onclick="saveProfile('w')">Save & Open POS</button>
+  </div>
+  <div id="appShell" style="display:none;flex-direction:column;flex:1;">
+    <header>
+      <div><strong id="hdrStore">Smart Pharmacy</strong> <small id="hdrRole" style="background:#0d9488;padding:2px 8px;border-radius:10px;margin-left:8px;"></small></div>
+      <div style="font-size:12px;">Store Code: <strong id="hdrCode"></strong> | Hardware Locked ✔</div>
+    </header>
+    <nav>
+      <button class="active" onclick="showTab('tabBilling', this)">AI Rx & Billing</button>
+      <button onclick="showTab('tabPurchase', this)">Purchase OCR & Stock</button>
+      <button onclick="showTab('tabUdhaar', this)">Udhaar & Returns</button>
+      <button onclick="showTab('tabReports', this)">Expiry, H1 & GSTR</button>
+      <button onclick="showTab('tabSettings', this)">Store Profile & QR</button>
+    </nav>
+    <main>
+      <div id="tabBilling" class="tab active">
+        <div class="split">
+          <div class="card">
+            <h3 style="margin-top:0;">Prescription Preview (Live Mobile Sync)</h3>
+            <img id="rxPreview" style="width:100%;max-height:400px;object-fit:contain;border:2px dashed #cbd5e1;border-radius:8px;" />
+            <input type="file" id="rxUpload" accept="image/*" style="margin-top:8px;" />
+            <button class="btn" onclick="parseRx()">Run Multi-AI OCR</button>
+          </div>
+          <div class="card">
+            <h3 style="margin-top:0;">Extracted Medicines & Billing</h3>
+            <div id="rxMeta" style="font-size:13px;margin-bottom:10px;color:#475569;">Waiting for prescription...</div>
+            <div id="medRows"></div>
+            <input id="custEmailInput" placeholder="Customer Email (Sirf Bill Link bhejne ke liye - Optional)" />
+            <select id="payMode">
+              <option value="CASH">Payment Mode: CASH</option>
+              <option value="UPI">Payment Mode: UPI (Shop QR)</option>
+              <option value="UDHAAR">Payment Mode: UDHAAR (Credit Khata)</option>
+            </select>
+            <div id="posQrBox" style="display:none;text-align:center;margin:8px 0;padding:8px;border:1px dashed #0f766e;border-radius:8px;background:#f0fdfa;">
+              <small><strong>Customer Scan & Pay (Shop UPI):</strong> <span id="posUpiText"></span></small><br/>
+              <img id="posQrImg" style="height:120px;margin-top:6px;" />
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;margin:10px 0;font-weight:bold;">
+              <input type="checkbox" id="verifyChk" style="width:auto;" onchange="toggleBillBtn()" />
+              Verified by Pharmacist (Mandatory)
+            </label>
+            <button id="genBillBtn" class="btn" disabled onclick="createInvoice()">Generate Browser Bill Link (No PDF)</button>
+            <div id="billOut" style="margin-top:10px;padding:10px;background:#ecfdf5;border-radius:6px;display:none;"></div>
+          </div>
+        </div>
+      </div>
+      <div id="tabPurchase" class="tab">
+        <div class="card">
+          <h3>AI Purchase Bill OCR (Scan Distributor Bill into Stock)</h3>
+          <input type="file" id="purUpload" accept="image/*" />
+          <button class="btn" onclick="uploadPurchaseBill()">Scan & Auto-Add Stock</button>
+          <div id="purMsg" style="margin-top:8px;color:#059669;"></div>
+        </div>
+        <div class="card">
+          <h3>Live Batch Inventory (FEFO Sorted)</h3>
+          <button class="btn" onclick="loadInventory()">Refresh Stock</button>
+          <div id="invTable" style="margin-top:10px;font-size:13px;"></div>
+        </div>
+      </div>
+      <div id="tabUdhaar" class="tab">
+        <div class="split">
+          <div class="card">
+            <h3>Customer Udhaar Khata (Credit Ledger)</h3>
+            <input id="uName" placeholder="Customer Name" />
+            <input id="uMobile" placeholder="Mobile" />
+            <input id="uAmt" type="number" placeholder="Paid Amount (₹)" />
+            <button class="btn" onclick="payUdhaar()">Record Payment Received</button>
+            <div id="udhaarList" style="margin-top:10px;font-size:13px;"></div>
+          </div>
+          <div class="card">
+            <h3>Medicine Return & Credit Note</h3>
+            <input id="rInv" placeholder="Original Invoice No" />
+            <input id="rBatchId" type="number" placeholder="Batch ID" />
+            <input id="rMed" placeholder="Medicine Name" />
+            <input id="rQty" type="number" placeholder="Returned Qty (Units)" />
+            <input id="rAmt" type="number" placeholder="Refund Amount (₹)" />
+            <button class="btn" onclick="submitReturn()">Restore Batch Stock & Issue Credit Note</button>
+            <div id="retMsg" style="margin-top:8px;color:#059669;"></div>
+          </div>
+        </div>
+      </div>
+      <div id="tabReports" class="tab">
+        <div class="card">
+          <h3>90-Day Expiry Alerts, Low Stock, Schedule H1 & GSTR-1/3B</h3>
+          <button class="btn" onclick="loadReports()">Load Compliance Reports</button>
+          <pre id="repOut" style="background:#f8fafc;padding:12px;border-radius:8px;overflow:auto;font-size:12px;"></pre>
+        </div>
+      </div>
+      <div id="tabSettings" class="tab">
+        <div class="card" style="max-width:540px;">
+          <h3>Edit Store Profile, UPI QR & Bank Details (Audit Logged)</h3>
+          <input id="sName" placeholder="Pharmacy Name" />
+          <input id="sLogo" placeholder="Logo URL" />
+          <input id="sAddr" placeholder="Address" />
+          <input id="sCity" placeholder="City/State/PIN" />
+          <input id="sPhone" placeholder="Phone" />
+          <input id="sEmail" placeholder="Email" />
+          <input id="sGst" placeholder="GSTIN" />
+          <input id="sDl" placeholder="Drug License Nos" />
+          <hr style="margin:12px 0;" />
+          <input id="sUpi" placeholder="Shop UPI ID" />
+          <label style="font-size:12px;font-weight:600;display:block;margin-top:4px;">Upload / Change Shop UPI QR Code:</label>
+          <input id="sQrFile" type="file" accept="image/*" onchange="readQrFile(this, 'sQrData')" />
+          <input id="sQrData" type="hidden" />
+          <input id="sBank" placeholder="Bank Name" />
+          <input id="sAcc" placeholder="Bank Account Number" />
+          <input id="sIfsc" placeholder="IFSC Code" />
+          <button class="btn" onclick="saveProfile('s')">Update Store Profile</button>
+        </div>
+      </div>
+    </main>
+  </div>
+  <footer>&copy; 2026 Career Dekho Private Limited | Powered by Career Dekho Private Limited</footer>
+  <script>
+    let session = null;
+    let rxImg = '';
+    let parsedRx = null;
+    let billItems = [];
+    const socket = io();
+    function readQrFile(input, targetHiddenId) {
+      const file = input.files[0];
+      if (!file) return;
+      const fr = new FileReader();
+      fr.onload = () => { document.getElementById(targetHiddenId).value = fr.result; };
+      fr.readAsDataURL(file);
+    }
+    async function getHardwareId() {
+      if (window.electronAPI?.getMachineId) return await window.electronAPI.getMachineId();
+      let id = localStorage.getItem('cd_device_fp');
+      if (!id) { id = 'WEB-' + crypto.randomUUID(); localStorage.setItem('cd_device_fp', id); }
+      return id;
+    }
+    window.addEventListener('DOMContentLoaded', () => {
+      const savedKey = localStorage.getItem('cd_license_key');
+      if (savedKey) {
+        document.getElementById('licenseInput').value = savedKey;
+        activateDevice();
+      }
+    });
+    async function activateDevice() {
+      const licenseKey = document.getElementById('licenseInput').value.trim();
+      const hardwareFingerprint = await getHardwareId();
+      const r = await fetch('/api/license/activate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ licenseKey, hardwareFingerprint })
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        localStorage.removeItem('cd_license_key');
+        return document.getElementById('actErr').textContent = d.error;
+      }
+      localStorage.setItem('cd_license_key', licenseKey);
+      localStorage.setItem('cd_offline_token', d.offlineToken);
+      session = d;
+      document.getElementById('activationBox').style.display = 'none';
+      if (!d.store.setupCompleted) {
+        document.getElementById('wizardBox').style.display = 'block';
+      } else {
+        openWorkspace(d);
+      }
+    }
+    function openWorkspace(d) {
+      document.getElementById('wizardBox').style.display = 'none';
+      document.getElementById('appShell').style.display = 'flex';
+      document.getElementById('hdrStore').textContent = d.store.storeName;
+      document.getElementById('hdrRole').textContent = d.license.role;
+      document.getElementById('hdrCode').textContent = d.store.storeCode;
+      document.getElementById('sName').value = d.store.storeName || '';
+      document.getElementById('sLogo').value = d.store.logoUrl || '';
+      document.getElementById('sAddr').value = d.store.address || '';
+      document.getElementById('sCity').value = d.store.cityStatePin || '';
+      document.getElementById('sPhone').value = d.store.phone || '';
+      document.getElementById('sEmail').value = d.store.email || '';
+      document.getElementById('sGst').value = d.store.gstin || '';
+      document.getElementById('sDl').value = d.store.drugLicenseNo || '';
+      document.getElementById('sUpi').value = d.store.upiId || '';
+      document.getElementById('sQrData').value = d.store.upiQrData || '';
+      document.getElementById('sBank').value = d.store.bankName || '';
+      document.getElementById('sAcc').value = d.store.bankAccountNo || '';
+      document.getElementById('sIfsc').value = d.store.bankIfsc || '';
+      if (d.store.upiQrData) {
+        document.getElementById('posQrBox').style.display = 'block';
+        document.getElementById('posQrImg').src = d.store.upiQrData;
+        document.getElementById('posUpiText').textContent = d.store.upiId || '';
+      } else {
+        document.getElementById('posQrBox').style.display = 'none';
+      }
+      socket.emit('join_store', d.store.storeCode);
+    }
+    socket.on('prescription_synced', (data) => {
+      rxImg = data.imageBase64;
+      document.getElementById('rxPreview').src = rxImg;
+      parseRx();
+    });
+    document.getElementById('rxUpload').addEventListener('change', (e) => {
+      const fr = new FileReader();
+      fr.onload = () => { rxImg = fr.result; document.getElementById('rxPreview').src = rxImg; };
+      if (e.target.files[0]) fr.readAsDataURL(e.target.files[0]);
+    });
+    async function parseRx() {
+      if (!rxImg) return alert('Pehle photo sync ya upload karein.');
+      const r = await fetch('/api/ocr/prescription', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: rxImg, tenantId: session.license.tenantId })
+      });
+      parsedRx = await r.json();
+      document.getElementById('rxMeta').innerHTML = `Patient: <b>${parsedRx.patient.name}</b> | Doctor: <b>${parsedRx.doctor.name} (${parsedRx.doctor.regNo})</b>`;
+      if (parsedRx.patient.email) document.getElementById('custEmailInput').value = parsedRx.patient.email;
+      billItems = parsedRx.medicines.map(m => ({ ...m, qty: m.totalQty || 10, substitutedFrom: null }));
+      renderRxMeds();
+    }
+    function renderRxMeds() {
+      const box = document.getElementById('medRows');
+      box.innerHTML = '';
+      billItems.forEach((m, i) => {
+        const subBtn = (m.status === 'OUT_OF_STOCK' && m.substitutes?.length)
+          ? `<button class="btn" style="background:#d97706;margin-top:4px;" onclick="swapSub(${i})">Use Salt Substitute: ${m.substitutes[0].brand_name}</button>` : '';
+        box.innerHTML += `<div style="border:1px solid #cbd5e1;padding:8px;border-radius:6px;margin-bottom:8px;">
+          <b>${m.matchedBrand || m.brandName}</b> (Qty: ${m.qty}) | <small>${m.salt || ''}</small><br/>
+          <small>Use: ${m.use || '-'} | Batch: ${m.batchNo || '-'} | Exp: ${m.exp || '-'}</small>
+          ${m.isBanned ? '<div style="color:#dc2626;font-weight:bold;">🚫 BANNED IN INDIA (CDSCO)</div>' : ''}
+          ${subBtn}
+        </div>`;
+      });
+      toggleBillBtn();
+    }
+    function swapSub(i) {
+      const o = billItems[i];
+      const s = o.substitutes[0];
+      billItems[i] = {
+        ...o, batchId: s.batch_id, matchedBrand: s.brand_name, manufacturer: s.manufacturer,
+        batchNo: s.batch_no, mfg: s.mfg_date, exp: s.exp_date.split('T')[0], hsn: s.hsn_code,
+        mrp: Number(s.mrp), status: 'IN_STOCK', substitutedFrom: o.matchedBrand || o.brandName
+      };
+      renderRxMeds();
+    }
+    function toggleBillBtn() {
+      document.getElementById('genBillBtn').disabled = !document.getElementById('verifyChk').checked || billItems.length === 0;
+    }
+    async function createInvoice() {
+      const valid = billItems.filter(x => x.status === 'IN_STOCK' && !x.isBanned);
+      const patientPayload = {
+        ...(parsedRx?.patient || {}),
+        email: document.getElementById('custEmailInput').value.trim()
+      };
+      const r = await fetch('/api/invoices', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: session.license.tenantId, patient: patientPayload, doctor: parsedRx?.doctor || {},
+          items: valid, verifiedByPharmacist: true, paymentMode: document.getElementById('payMode').value
+        })
+      });
+      const d = await r.json();
+      if (!r.ok) return alert(d.error);
+      const out = document.getElementById('billOut');
+      out.style.display = 'block';
+      out.innerHTML = `<strong>Bill Link Ready (No PDF):</strong> <a href="${d.billUrl}" target="_blank">${d.billUrl}</a>
+        ${d.emailed ? '<div style="color:#059669;font-size:12px;">✔ Link emailed to customer!</div>' : ''}`;
+    }
+    async function saveProfile(p) {
+      const body = {
+        storeName: document.getElementById(p+'Name').value,
+        logoUrl: document.getElementById(p+'Logo').value,
+        address: document.getElementById(p+'Addr').value,
+        cityStatePin: document.getElementById(p+'City').value,
+        phone: document.getElementById(p+'Phone').value,
+        email: document.getElementById(p+'Email').value,
+        gstin: document.getElementById(p+'Gst').value,
+        drugLicenseNo: document.getElementById(p+'Dl').value,
+        upiId: document.getElementById(p+'Upi').value,
+        upiQrData: document.getElementById(p+'QrData').value,
+        bankName: document.getElementById(p+'Bank').value,
+        bankAccountNo: document.getElementById(p+'Acc').value,
+        bankIfsc: document.getElementById(p+'Ifsc').value
+      };
+      const r = await fetch(`/api/store/profile/${session.license.tenantId}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      if (!r.ok) return alert('Profile save failed');
+      session.store = { ...session.store, ...body, setupCompleted: true };
+      openWorkspace(session);
+      alert('Store Profile, UPI QR & Bank Details Saved!');
+    }
+    function uploadPurchaseBill() {
+      const file = document.getElementById('purUpload').files[0];
+      if (!file) return alert('Select purchase bill image');
+      const fr = new FileReader();
+      fr.onload = async () => {
+        const r = await fetch('/api/ocr/purchase-bill', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageBase64: fr.result, tenantId: session.license.tenantId })
+        });
+        const d = await r.json();
+        document.getElementById('purMsg').textContent = `✅ Added ${d.addedCount} batches to stock!`;
+        loadInventory();
+      };
+      fr.readAsDataURL(file);
+    }
+    async function loadInventory() {
+      const r = await fetch(`/api/inventory/${session.license.tenantId}`);
+      const rows = await r.json();
+      document.getElementById('invTable').innerHTML = rows.map(x =>
+        `<div style="padding:6px 0;border-bottom:1px solid #e2e8f0;">
+          Batch #${x.id} | <b>${x.brand_name}</b> (${x.batch_no}) - Qty: <b>${x.available_units}</b> | Exp: ${x.exp_date.split('T')[0]} | MRP: ₹${x.mrp}
+        </div>`).join('');
+    }
+    async function payUdhaar() {
+      await fetch('/api/udhaar/pay', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: session.license.tenantId,
+          customerName: document.getElementById('uName').value,
+          customerMobile: document.getElementById('uMobile').value,
+          amount: document.getElementById('uAmt').value
+        })
+      });
+      loadUdhaar();
+    }
+    async function loadUdhaar() {
+      const r = await fetch(`/api/udhaar/${session.license.tenantId}`);
+      const rows = await r.json();
+      document.getElementById('udhaarList').innerHTML = rows.map(x =>
+        `<div>${x.customer_name} (${x.customer_mobile}) - <b>${x.entry_type}</b> ₹${x.amount}</div>`).join('');
+    }
+    async function submitReturn() {
+      const r = await fetch('/api/returns', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: session.license.tenantId,
+          invoiceNo: document.getElementById('rInv').value,
+          batchId: Number(document.getElementById('rBatchId').value),
+          medicineName: document.getElementById('rMed').value,
+          returnedQty: Number(document.getElementById('rQty').value),
+          refundAmount: Number(document.getElementById('rAmt').value)
+        })
+      });
+      const d = await r.json();
+      document.getElementById('retMsg').textContent = d.message;
+    }
+    async function loadReports() {
+      const r = await fetch(`/api/reports/${session.license.tenantId}`);
+      document.getElementById('repOut').textContent = JSON.stringify(await r.json(), null, 2);
+    }
+    function showTab(id, btn) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+      btn.classList.add('active');
+      if (id === 'tabPurchase') loadInventory();
+      if (id === 'tabUdhaar') loadUdhaar();
+    }
+  </script>
+</body>
+</html>
